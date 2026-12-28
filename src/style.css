@@ -1,0 +1,165 @@
+:root {
+  color-scheme: dark;
+  font: 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #edf2fa;
+  background: #0b0f17;
+  --panel: #111827;
+  --border: #1f2937;
+  --muted: #96a5bc;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --green: #43e5af;
+  --red: #ff8187;
+}
+* { box-sizing: border-box }
+body, h1, h2, dl, dd { margin: 0 }
+button, select {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  border: 1px solid #2a374c;
+  background: var(--panel);
+  border-radius: 8px;
+}
+button, .badge, .topbar, h1, .toolbar, .picker, .indicators, dd,
+.chart-panel header, footer, nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+button { justify-content: center; white-space: nowrap }
+button:hover:enabled, select:hover { background: #1a263b; border-color: #495c77 }
+button:disabled { opacity: .4; cursor: default }
+:focus-visible { outline: 2px solid #8fa9fb; outline-offset: 2px }
+:is(.topbar, .toolbar, .badge) svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.up { --accent: var(--green) }
+.down { --accent: var(--red) }
+.positive { color: var(--green) }
+.negative { color: var(--red) }
+main { padding: 0 clamp(14px, 1.7vw, 36px) }
+.topbar, .toolbar, .chart-panel header, footer { justify-content: space-between }
+.topbar { min-height: 78px; border-bottom: 1px solid var(--border) }
+h1 { font-size: clamp(20px, 1.65vw, 28px); letter-spacing: -.035em; gap: 12px }
+h1 svg { background: #0d292b; color: var(--green); border-radius: 9px; flex-shrink: 0 }
+nav { background: #0e1521; border: 1px solid var(--border); padding: 4px; border-radius: 11px; gap: 4px }
+nav button { padding: 10px 16px; color: var(--muted); border-color: transparent; background: transparent }
+nav button[aria-pressed=true], .badge.up, .badge.down {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, #0e1521);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.toolbar { padding: 16px 0; flex-wrap: wrap; gap: 14px }
+.picker { gap: 18px }
+.picker label { position: relative }
+.picker svg, .picker label::after { position: absolute; pointer-events: none; color: var(--muted) }
+.picker svg { left: 12px; top: 12px }
+.picker label::after {
+  content: ""; width: 6px; height: 6px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  right: 15px; top: 14px; transform: rotate(45deg);
+}
+select { appearance: none; height: 40px; font: 13px var(--mono); padding: 0 34px 0 38px; width: 100% }
+.counter { color: var(--muted); font: 12px var(--mono) }
+.indicators button {
+  border-radius: 20px; padding: 8px 14px; font-size: 13px;
+  background: color-mix(in srgb, var(--line) 7%, var(--panel));
+  border-color: color-mix(in srgb, var(--line) 35%, var(--border));
+}
+.indicators button::before { content: ""; width: 16px; height: 3px; border-radius: 2px; background: var(--line) }
+.indicators button[aria-pressed=false] { background: none; color: #77869e; border-color: var(--border) }
+.indicators button[aria-pressed=false]::before { background: #435268 }
+.summary, .chart-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.summary {
+  display: grid;
+  grid-template-columns: auto auto repeat(5, 1fr);
+  padding: 15px 0;
+  margin-bottom: 16px;
+}
+.summary > div { padding: 0 clamp(12px, 1.6vw, 32px); border-left: 1px solid #273346 }
+.summary > div:first-child { border: none }
+dt { color: var(--muted); font-size: 11px; letter-spacing: .07em; font-weight: 600; text-transform: uppercase }
+dd { font: 600 16px var(--mono); gap: 6px; margin-top: 6px; min-height: 24px; flex-wrap: wrap }
+dd > span:not(.badge) { font-size: 12px; color: var(--muted) }
+.badge, small {
+  padding: 3px 8px; border-radius: 5px; border: 1px solid;
+  font: 600 12px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  white-space: nowrap;
+  gap: 5px;
+}
+.badge svg { width: 15px; height: 15px }
+.ibkr { color: #91baff; background: #172944; border-color: #25436b }
+.yahoo, small { color: #ffca72; background: #362918; border-color: #594024 }
+.yahoo { position: relative; cursor: help }
+[role=tooltip] {
+  display: none; position: absolute; top: calc(100% + 6px); right: 0;
+  z-index: 10; width: min(284px, 80vw); white-space: normal; padding: 12px;
+  color: #edf2fa; background: #202c40; border: 1px solid #44516a;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  border-radius: 8px; box-shadow: 0 5px 20px #0006;
+}
+.yahoo:is(:hover, :focus) [role=tooltip] { display: block }
+.gallery { display: grid; grid-template-columns: 68px minmax(0, 1fr) 68px; gap: 12px; align-items: center }
+.gallery > button { height: 56px; gap: 5px; font-size: 14px }
+.gallery b { font: 26px/1 sans-serif; margin-bottom: 3px }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+.chart-panel { overflow: hidden; min-width: 0 }
+.chart-panel header { padding: 0 16px; min-height: 48px; border-bottom: 1px solid #233048 }
+h2 { font-size: 17px; letter-spacing: -.02em; white-space: nowrap }
+h2 span { font-size: 13px; font-weight: 500; color: var(--muted) }
+.chart-panel header div { display: flex; gap: 10px; font: 12px var(--mono) }
+[data-label]::before { content: attr(data-label); color: var(--muted); margin-right: 4px }
+.plot, .charts > p { height: max(520px, calc(100dvh - 354px)) }
+p[role] { color: var(--muted); grid-column: 1 / -1; text-align: center; padding: 50px 0; margin: 0 }
+footer { margin: 16px 80px; color: var(--muted); font-size: 12px }
+kbd { display: inline-block; background: var(--panel); border: 1px solid #303c51; border-radius: 4px; padding: 2px 5px }
+kbd + kbd { margin-right: 5px }
+a { color: inherit; text-decoration: none }
+a:hover { text-decoration: underline }
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .gallery { grid-template-columns: 58px minmax(0, 1fr) 58px; gap: 8px }
+  .gallery > button { font-size: 12px }
+  .chart-panel header { padding: 0 10px }
+  .chart-panel header div { gap: 6px; font-size: 11px }
+  .summary > div { padding: 0 10px }
+  dt { font-size: 10px }
+  dd { font-size: 14px }
+  .summary > div:first-child dd { max-width: 105px }
+}
+@media (max-width: 1023px) {
+  .topbar { flex-wrap: wrap; padding: 14px 0; gap: 14px }
+  .summary { grid-template-columns: repeat(4, 1fr); row-gap: 16px }
+  .summary > div:nth-child(5) { border: none }
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .gallery > button { height: 42px }
+  .next { grid-area: 1 / 2 }
+  .charts { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) }
+  .plot, .charts > p { height: clamp(380px, 61dvh, 580px) }
+  footer { margin: 16px 0 }
+  .picker { flex-wrap: wrap; gap: 10px }
+}
+@media (max-width: 680px) {
+  main { padding: 0 12px }
+  h1 { font-size: clamp(15px, 4.6vw, 20px); gap: 8px }
+  h1 svg { height: 28px; width: 28px }
+  nav, .picker, .picker label, .indicators { width: 100% }
+  nav button, .indicators button { flex: 1; gap: 5px; font-size: clamp(10px, 3.1vw, 13px); padding: 9px 0 }
+  nav svg { width: 14px }
+  select { font-size: clamp(11px, 3.3vw, 13px) }
+  .indicators { gap: 5px }
+  .indicators button::before { width: 11px }
+  .summary { grid-template-columns: 1fr 1fr; row-gap: 12px; padding: 12px 0; margin-bottom: 12px }
+  .summary > div:nth-child(odd) { border: none }
+  dt { font-size: 10px }
+  dd { font-size: 14px; margin-top: 3px }
+  .summary > div:last-child { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1 }
+  .summary > div:last-child dd { margin: 0 }
+  [role=tooltip] { left: -84px; right: auto }
+  .chart-panel header { flex-wrap: wrap; padding: 10px 12px }
+  .chart-panel header div { gap: 8px; font-size: 11px }
+  footer { justify-content: center; font-size: 10px }
+  footer > span { display: none }
+}
