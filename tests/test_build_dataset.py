@@ -1,6 +1,7 @@
 import json
 import math
 from collections import Counter
+from statistics import median
 
 import numpy as np
 import pandas as pd
@@ -153,6 +154,84 @@ def test_ibkr_wins_entire_overlapping_date_and_yahoo_uses_unadjusted_close():
     assert (combined.loc["2026-11-30"].close == 300).all()
 
 
+def test_yahoo_repair_recovers_consecutive_totals_and_vwap_without_changing_auctions():
+    true = minutes().assign(volume=80_000 + np.arange(390) * 100)
+    true["close"] += np.sin(np.arange(390))
+    true.loc[true.index[[0, -1]], "volume"] = [3_270_000, 2_700_000]
+    raw = true.copy()
+    spikes = true.index[[1, 24, 25, 150, 388]]
+    raw.loc[spikes, "volume"] = true.volume.cumsum().loc[spikes]
+
+    fixed = dataset.repair_yahoo_cumulative_volume(raw)
+    assert (raw.volume != fixed.volume).sum() == len(spikes)
+    pd.testing.assert_frame_equal(fixed, true)
+    for bars in (lambda x: x, dataset.resample_m5):
+        np.testing.assert_allclose(
+            dataset.developing_vwap(bars(fixed)), dataset.developing_vwap(bars(true)),
+            rtol=0, atol=1e-12,
+        )
+
+
+def test_yahoo_repair_reanchors_near_total_but_ignores_doubled_print():
+    raw = minutes().assign(volume=100_000)
+    raw.loc[raw.index[0], "volume"] = 3_000_000
+    # Prior total 4.9M. The next delta is implausible, but 5.6M is a usable anchor.
+    raw.loc[raw.index[20:24], "volume"] = [5_600_000, 5_680_000, 11_500_000, 5_850_000]
+    fixed = dataset.repair_yahoo_cumulative_volume(raw)
+    assert fixed.volume.iloc[20:24].tolist() == [100_000, 80_000, 100_000, 70_000]
+
+
+def test_unrepaired_volume_spike_fails_validation_and_is_never_repaired_on_ibkr():
+    raw = minutes().assign(volume=100_000)
+    raw.loc[raw.index[40], "volume"] = 4_100_000
+    with pytest.raises(ValueError, match="Volume spike.*2026-01-02 10:10:00.*4100000"):
+        dataset.validate_minutes(raw)
+    with pytest.raises(ValueError, match="Volume spike"):
+        dataset.combine_sources(raw, minutes("2026-11-30"))
+
+
+def test_volume_guard_floor_and_interior_boundaries():
+    bars = minutes().assign(volume=10_000)
+    bars.loc[bars.index[[0, -2, -1]], "volume"] = 2_000_000
+    bars.loc[bars.index[1], "volume"] = 500_000
+    dataset.validate_minutes(bars)
+    for pos in (1, -3):
+        invalid = bars.copy()
+        invalid.loc[invalid.index[pos], "volume"] = 500_001
+        with pytest.raises(ValueError, match="Volume spike"):
+            dataset.validate_minutes(invalid)
+
+
+def test_all_yahoo_sessions_including_nonqualifiers_use_repaired_volume():
+    raw = dataset.regular_hours(pd.read_parquet(dataset.YAHOO))
+    fixed = dataset.combine_sources(minutes().iloc[:0], raw)
+    assert fixed.loc["2026-12-03 09:54", "volume"] == 117_930
+    assert fixed.loc["2026-12-18 09:32", "volume"] == 429_980
+    manifest = json.loads((dataset.OUTPUT / "manifest.json").read_text())
+    changed = (raw.volume != fixed.volume).sum()
+    assert changed == manifest["yahoo_volume_bars_repaired"] == 336
+    assert fixed.index.normalize().nunique() == 19
+    for date, session in fixed.groupby(fixed.index.date):
+        assert 15_000_000 <= session.volume.sum() <= 60_000_000, date
+        assert session.volume.iloc[0] < 10_000_000
+        auctions = session.index[[0, -1]]
+        assert session.volume.loc[auctions].equals(raw.volume.loc[auctions])
+        session = session.assign(vwap=dataset.developing_vwap(session))
+        signal = dataset.find_retest(session)
+        path = dataset.OUTPUT / f"days/{date}.json"
+        if signal is None:
+            assert not path.exists()
+        else:
+            day = json.loads(path.read_text())
+            assert day["summary"]["side"] == signal["side"]
+            assert day["summary"]["retest_ts"] == signal["retest_ts"]
+            assert [bar["v"] for bar in day["m1"]] == session.volume.tolist()
+            for frame, bars in [("m1", session), ("m5", dataset.resample_m5(session))]:
+                typical = (bars.high + bars.low + bars.close) / 3
+                vwap = (typical * bars.volume).cumsum() / bars.volume.cumsum()
+                assert [bar["vwap"] for bar in day[frame]] == [round(v, 4) for v in vwap]
+
+
 @pytest.mark.parametrize("column,value", [
     ("open", 0), ("close", np.nan), ("high", np.inf), ("low", -1),
     ("low", 100.1), ("high", 99.9), ("volume", -1), ("volume", np.inf),
@@ -177,7 +256,11 @@ def test_nonqualifying_session_still_supplies_previous_close_and_ema(tmp_path):
     today = minutes("2026-01-05", price=110)
     today.iloc[1] = [114, 115, 113, 114, 10]
     bars = pd.concat([prior, skipped, today]).assign(source="IBKR")
+    stale = tmp_path / "days/2026-01-02.json"
+    stale.parent.mkdir()
+    stale.write_text("{}")
     manifest = dataset.build_dataset(bars, tmp_path)
+    assert not stale.exists()
     assert manifest["counts"]["non_qualifying_days"] == 1
     assert manifest["days"][0]["prev_close_return_pct"] == 10
     day = json.loads((tmp_path / "days/2026-01-05.json").read_text())
@@ -202,8 +285,8 @@ def test_manifest_coverage_and_source_totals():
     manifest = json.loads((dataset.OUTPUT / "manifest.json").read_text())
     assert (manifest["symbol"], manifest["year"], manifest["window_et"]) == ("QQQ", 2026, "09:30-10:30")
     assert manifest["counts"] == {
-        "total_2026_sessions": 247, "qualifying_days": 231, "ride_up_count": 111,
-        "ride_down_count": 120, "non_qualifying_days": 16,
+        "total_2026_sessions": 247, "qualifying_days": 229, "ride_up_count": 110,
+        "ride_down_count": 119, "non_qualifying_days": 18,
     }
     assert manifest["date_coverage"] == {
         "first_session": "2026-01-02", "last_session": "2026-12-24",
@@ -211,7 +294,7 @@ def test_manifest_coverage_and_source_totals():
     }
     assert manifest["source_breakdown"] == {
         "IBKR": {"sessions": 228, "qualifying": 214, "first": "2026-01-02", "last": "2026-11-27"},
-        "Yahoo": {"sessions": 19, "qualifying": 17, "first": "2026-11-30", "last": "2026-12-24"},
+        "Yahoo": {"sessions": 19, "qualifying": 15, "first": "2026-11-30", "last": "2026-12-24"},
     }
 
 
@@ -223,6 +306,22 @@ def test_january_open_uses_december_closes():
         ("m5", [616.0791, 616.1709, 616.8351]),
     ]:
         assert [first[frame][0][f"ema{p}"] for p in (9, 21, 50)] == expected
+
+
+def test_generated_daily_volumes_and_no_interior_spikes():
+    for path in (dataset.OUTPUT / "days").glob("*.json"):
+        day = json.loads(path.read_text())
+        volume = [bar["v"] for bar in day["m1"]]
+        if day["summary"]["source"] == "Yahoo":
+            assert 15_000_000 <= sum(volume) <= 60_000_000, path
+        else:
+            assert 10_000_000 <= sum(volume) <= 100_000_000, path
+        assert [bar["v"] for bar in day["m5"]] == [
+            sum(volume[i:i + 5]) for i in range(0, len(volume), 5)
+        ], path
+        for i in range(1, len(volume) - 2):
+            local = median(volume[max(0, i - 10):i + 11])
+            assert volume[i] <= max(30 * local, 500_000), (path, i)
 
 
 def test_all_generated_files_match_manifest_and_have_complete_finite_bars():

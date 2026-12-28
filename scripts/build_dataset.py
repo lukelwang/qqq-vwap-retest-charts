@@ -1,16 +1,19 @@
 """Build the static 2026 QQQ retest gallery from the two local RTH archives."""
 
+import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 import pandas as pd
 
 
+ROOT = Path(__file__).resolve().parents[1]
 IBKR = Path("/Users/lukewang/code/qqq-chart-trainer/data/raw/m1")
-YAHOO = Path("/tmp/alb26/data/qqq_1m_yahoo_recent.parquet")
-OUTPUT = Path(__file__).resolve().parents[1] / "public/data"
+YAHOO = ROOT / "data" / "qqq_1m_yahoo_recent.parquet"
+OUTPUT = ROOT / "public/data"
 ET = "America/New_York"
 EARLY_CLOSES = pd.DatetimeIndex(["2025-12-24", "2026-11-27", "2026-12-24"], tz=ET)
 OHLC = ["open", "high", "low", "close"]
@@ -26,6 +29,32 @@ def regular_hours(frame):
     frame = frame.between_time("09:30", "16:00", inclusive="left")
     early = frame.index.normalize().isin(EARLY_CLOSES)
     return frame[~early | (frame.index.hour < 13)]
+
+
+def repair_yahoo_cumulative_volume(session_df):
+    """Replace intermittent session totals with plausible increments, preserving auctions."""
+    volume = session_df.volume.tolist()
+    baseline = [v for v in volume[1:-1] if v <= 1_000_000]
+    if not baseline:
+        raise ValueError(f"No Yahoo volume baseline at {session_df.index[0]}")
+    fallback = median(baseline)
+    cum_true = volume[0]
+    for i in range(1, len(volume) - 1):
+        raw = volume[i]
+        # A single large early print can mask the next cumulative reading.
+        history = volume[max(1, i - 20):i]
+        local_med = median(history) if len(history) >= 5 else fallback
+        if raw > max(15 * local_med, 500_000) and (
+            raw >= 0.75 * cum_true or raw > 30 * local_med
+        ):
+            delta = raw - cum_true
+            volume[i] = delta if 0 < delta <= max(5 * local_med, 500_000) else round(local_med)
+            # Re-anchor to nearby totals, but never carry a doubled print forward.
+            if 0.75 * cum_true <= raw <= 1.25 * cum_true:
+                cum_true = max(cum_true + volume[i], raw)
+                continue
+        cum_true += volume[i]
+    return session_df.assign(volume=volume)
 
 
 def validate_minutes(frame):
@@ -47,23 +76,36 @@ def validate_minutes(frame):
         expected = pd.date_range(date + pd.Timedelta("9h30min"), periods=count, freq="min")
         if not session.index.equals(expected):
             raise ValueError(f"Incomplete or misaligned RTH session on {date.date()}")
+        local = session.volume.rolling(21, center=True, min_periods=1).median()
+        spikes = (session.volume > (30 * local).clip(lower=500_000)).iloc[1:-2]
+        if spikes.any():
+            ts = spikes.idxmax()
+            raise ValueError(f"Volume spike at {ts}: volume={session.volume.loc[ts]}")
 
 
 def combine_sources(ibkr, yahoo):
     ibkr = regular_hours(ibkr)
     yahoo = regular_hours(yahoo)
     overlap = yahoo.index.normalize().isin(ibkr.index.normalize().unique())
-    yahoo = yahoo[~overlap & (yahoo.index.year == 2026)]
+    yahoo = yahoo[~overlap & (yahoo.index.year == 2026)].copy()
     # Validate before merging so sorting cannot hide an out-of-order archive.
     validate_minutes(ibkr)
+    raw = yahoo.volume.copy()
+    if not np.isfinite(raw).all() or (raw < 0).any():
+        raise ValueError("Invalid raw Yahoo volume")
+    for _, session in yahoo.groupby(yahoo.index.normalize()):
+        repaired = repair_yahoo_cumulative_volume(session)
+        yahoo.loc[session.index, "volume"] = repaired.volume
     validate_minutes(yahoo)
-    return pd.concat([ibkr.assign(source="IBKR"), yahoo.assign(source="Yahoo")]).sort_index()
+    combined = pd.concat([ibkr.assign(source="IBKR"), yahoo.assign(source="Yahoo")]).sort_index()
+    combined.attrs["yahoo_volume_bars_repaired"] = int((yahoo.volume != raw).sum())
+    return combined
 
 
-def load_minutes():
+def load_minutes(ibkr_dir=IBKR, yahoo_path=YAHOO):
     months = ["2025-12"] + [f"2026-{month:02d}" for month in range(1, 12)]
-    ibkr = pd.concat(pd.read_parquet(IBKR / f"{month}.parquet") for month in months)
-    return combine_sources(ibkr, pd.read_parquet(YAHOO))
+    ibkr = pd.concat(pd.read_parquet(ibkr_dir / f"{month}.parquet") for month in months)
+    return combine_sources(ibkr, pd.read_parquet(yahoo_path))
 
 
 def resample_m5(minutes):
@@ -207,6 +249,7 @@ def build_dataset(minutes, output):
         "symbol": "QQQ",
         "year": 2026,
         "window_et": "09:30-10:30",
+        "yahoo_volume_bars_repaired": minutes.attrs.get("yahoo_volume_bars_repaired", 0),
         "counts": {
             "total_2026_sessions": total,
             "qualifying_days": len(days),
@@ -232,5 +275,9 @@ def build_dataset(minutes, output):
 
 
 if __name__ == "__main__":
-    result = build_dataset(load_minutes(), OUTPUT)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--yahoo-path", type=Path, default=YAHOO)
+    parser.add_argument("--ibkr-dir", type=Path, default=IBKR)
+    args = parser.parse_args()
+    result = build_dataset(load_minutes(args.ibkr_dir, args.yahoo_path), OUTPUT)
     print(json.dumps({k: v for k, v in result.items() if k != "days"}, indent=2))
